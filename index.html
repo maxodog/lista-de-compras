@@ -45,7 +45,7 @@ main{max-width:760px;margin:auto;padding:16px}
 .view{display:none}.view.on{display:block}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .row>input{flex:1 1 180px}
-#addf input{flex:1 1 100%}#addf button{flex:1}
+#addf input{flex:1 1 200px}
 .bar{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}
 .bar button{flex:none}
 .sec h3{font-size:15px;color:var(--redd);margin:22px 0 6px;font-weight:700;display:flex;justify-content:space-between}
@@ -120,9 +120,8 @@ ol.st{padding-left:22px}ol.st li{margin-bottom:10px}
 
 <section id="v-lista" class="view on">
   <form id="addf" class="row">
-    <input id="addi" placeholder="Ej: 2 kg papas, o «lo necesario para tacos para 4»" autocomplete="off" aria-label="Agregar a la lista">
-    <button class="pri" type="submit">Agregar</button>
-    <button class="ai" type="button" id="addai">Con IA</button>
+    <input id="addi" placeholder="Escribe o dicta: «leche Colun tres cajas», «lo necesario para tacos»" autocomplete="off" aria-label="Agregar a la lista">
+    <button class="pri" type="submit" id="addb">Agregar</button>
   </form>
   <div class="bar">
     <button class="sm ghost" id="sortai">Ordenar por pasillo (IA)</button>
@@ -280,8 +279,8 @@ function show(t){tab=t;for(const v of document.querySelectorAll('.view'))v.class
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>show(b.dataset.t);
 
 // ================= lista =================
-const UN='kg|kilos?|g|gr|gramos?|l|lt|litros?|ml|cc|un|u|unid|unidades?|tazas?|cdas?|cucharadas?|cdtas?|cucharaditas?|paquetes?|latas?|docenas?|bolsas?|botellas?|dientes?|atados?|mallas?|bandejas?|pizcas?';
-function parseLine(s){s=s.trim();const m=s.match(new RegExp('^(\\d+(?:[.,]\\d+)?|\\d+/\\d+|½|¼|¾)\\s*('+UN+')?\\.?\\s+(?:de\\s+)?(.+)$','i'));
+const UN='cajas?|kg|kilos?|g|gr|gramos?|l|lt|litros?|ml|cc|un|u|unid|unidades?|tazas?|cdas?|cucharadas?|cdtas?|cucharaditas?|paquetes?|latas?|docenas?|bolsas?|botellas?|dientes?|atados?|mallas?|bandejas?|pizcas?';
+function parseLine(s){s=s.trim().replace(new RegExp('^('+Object.keys(NUMW).sort((x,y)=>y.length-x.length).join('|')+')\\b','i'),w=>NUMW[w.toLowerCase()]);const m=s.match(new RegExp('^(\\d+(?:[.,]\\d+)?|\\d+/\\d+|½|¼|¾)\\s*('+UN+')?\\.?\\s+(?:de\\s+)?(.+)$','i'));
   if(!m)return{name:s,qty:null,unit:''};let q=m[1];q=q==='½'?.5:q==='¼'?.25:q==='¾'?.75:q.includes('/')?q.split('/')[0]/q.split('/')[1]:parseFloat(q.replace(',','.'));
   return{name:m[3].trim(),qty:q,unit:(m[2]||'').toLowerCase()}}
 
@@ -307,20 +306,27 @@ async function addItems(arr,recipeName){
       else await store.add('list',{name:a.name,qty:a.qty??null,unit:a.unit||'',section:a.section||'',done:false,recipes:recipeName?[recipeName]:[],created:Date.now()});
       n++}catch(e){fail(e);break}}
   return n}
-$('addf').onsubmit=async e=>{e.preventDefault();const v=$('addi').value.trim();if(!v)return;
-  const parts=v.split(/\s*[,;\n]\s*/).filter(Boolean).map(parseLine);
-  $('addi').value='';const n=await addItems(parts);if(n)toast(n>1?`${n} cosas agregadas`:'Agregado')};
-
-$('addai').onclick=()=>{const v=$('addi').value.trim();if(!v)return toast('Escribe qué necesitas, por ejemplo «once para 6».');
-  busy($('addai'),async()=>{
-    const r=await ask(`Eres un asistente de compras de supermercado en español. El usuario escribe lo que necesita: "${v}".
-Conviértelo en una lista de productos concretos para comprar en un supermercado, con cantidades razonables. Si pide algo para un plato o evento, deduce los ingredientes necesarios.
-Ya está en la lista (no los repitas): ${items.filter(i=>!i.done).map(i=>i.name).join(', ')||'nada'}.
+// Agregar: lo simple se agrega al tiro; si hay clave de Gemini, la IA interpreta frases dictadas,
+// marcas, cantidades en palabras y pedidos tipo «lo necesario para tacos para 4».
+const NUMW={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,media:.5,medio:.5};
+const simple=v=>!/[,;\n]/.test(v)&&v.split(/\s+/).length<=3&&!new RegExp('\\b('+Object.keys(NUMW).join('|')+')\\b','i').test(v);
+async function addAI(v){
+  const r=await ask(`Eres un asistente de compras de supermercado en Chile. El usuario escribió o dictó por voz: "${v}".
+Conviértelo en productos para la lista de compras.
+- Si nombra productos, respétalos: une en un solo producto las partes que van juntas aunque el dictado haya puesto comas (por ejemplo "leche entera, Colun, tres cajas" es UN producto: name "Leche entera Colun", qty 3, unit "cajas"). Conserva marcas y detalles (tamaño, tipo) en el nombre. Convierte números escritos en palabras a cifras. No agregues productos que no pidió.
+- Si pide lo necesario para un plato, comida o evento, deduce los ingredientes con cantidades razonables.
+- Nombre con mayúscula inicial y sin la cantidad.
+Ya está en la lista: ${items.filter(i=>!i.done).map(i=>i.name).join(', ')||'nada'} (si repite uno, devuélvelo con el mismo nombre para sumarlo).
 ${SEC_TXT}
-Formato: {"items":[{"name":"papas","qty":2,"unit":"kg","section":"Frutas y verduras"}]}. qty es número o null; unit corta (kg, g, l, ml, un, paquete, lata…).`);
-    const arr=(r?.items||[]).filter(x=>x&&x.name).map(x=>({name:String(x.name),qty:typeof x.qty==='number'?x.qty:null,unit:String(x.unit||''),section:SECS.includes(x.section)?x.section:''}));
-    if(!arr.length)return toast('La IA no encontró qué agregar.');
-    $('addi').value='';const n=await addItems(arr);toast(`La IA agregó ${n} cosas`)})};
+Formato: {"items":[{"name":"Leche entera Colun","qty":3,"unit":"cajas","section":"Lácteos y huevos"}]}. qty es número o null; unit corta (kg, g, l, ml, un, cajas, paquetes, latas…) o "".`);
+  return (r?.items||[]).filter(x=>x&&x.name).map(x=>({name:String(x.name),qty:typeof x.qty==='number'?x.qty:null,unit:String(x.unit||''),section:SECS.includes(x.section)?x.section:''}))}
+$('addf').onsubmit=async e=>{e.preventDefault();const v=$('addi').value.trim();if(!v)return;
+  const local=()=>v.split(/\s*[,;\n]\s*/).filter(Boolean).map(parseLine);
+  if(simple(v)||!ls.get(AI_KEY,'')){$('addi').value='';const n=await addItems(local());if(n)toast(n>1?`${n} cosas agregadas`:'Agregado');return}
+  const btn=$('addb');busy(btn,async()=>{let arr;
+    try{arr=await addAI(v)}catch(er){if(er?.code==='nokey')throw er;arr=local();toast('La IA no respondió; lo agregué tal cual.')}
+    if(!arr.length)return toast('No encontré qué agregar.');
+    $('addi').value='';const n=await addItems(arr);toast(n>1?`${n} cosas agregadas`:'Agregado')})};
 
 $('sortai').onclick=()=>{const todo=items.filter(i=>!i.done);if(!todo.length)return toast('No hay nada por ordenar.');
   busy($('sortai'),async()=>{

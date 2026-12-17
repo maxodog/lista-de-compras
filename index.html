@@ -264,13 +264,15 @@ function renderBanner(){const b=$('banner');let t='',btn='',fn=null;
 // ================= IA (Gemini) =================
 const AI_KEY='lc:geminiKey',AI_MODEL='lc:geminiModel';
 const MODELS=()=>[ls.get(AI_MODEL,'')||'gemini-flash-latest','gemini-flash-lite-latest'];
-async function ask(prompt,{images=[]}={}){
+async function ask(prompt,{images=[],fast=false,timeout=45000}={}){
   const key=ls.get(AI_KEY,'');if(!key)throw{code:'nokey'};
   const parts=[{text:prompt+'\n\nResponde únicamente con JSON válido, sin texto adicional.'},...images.map(b=>({inline_data:{mime_type:'image/jpeg',data:b}}))];
   let last;
-  for(const m of [...new Set(MODELS())]){
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
-      body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:.4}})}).catch(()=>null);
+  const models=fast?['gemini-flash-lite-latest',...MODELS()]:MODELS(),ac=new AbortController(),tm=setTimeout(()=>ac.abort(),timeout);
+  try{
+  for(const m of [...new Set(models)]){
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,{signal:ac.signal,method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:.4}})}).catch(e=>{if(e?.name==='AbortError')throw{code:'timeout'};return null});
     if(!r){last={code:'net'};continue}
     if(r.status===429||r.status===404||r.status>=500){last={code:r.status===429?'rate':'http'+r.status};continue}
     if(!r.ok){const j=await r.json().catch(()=>({}));throw{code:r.status===400||r.status===403?'badkey':'http'+r.status,message:j?.error?.message}}
@@ -278,10 +280,11 @@ async function ask(prompt,{images=[]}={}){
     try{return JSON.parse(txt)}catch{throw{code:'parse'}}
   }
   throw last||{code:'net'};
+  }finally{clearTimeout(tm)}
 }
 function aiErr(e){console.warn(e);const c=e?.code;
   if(c==='nokey'){toast('Falta tu clave de Gemini: ábrela en Ajustes.',3500);openSettings();return}
-  toast(c==='rate'?'Se acabó el cupo gratis de IA por ahora; prueba más tarde.':c==='badkey'?'La clave de Gemini no funciona. Revísala en Ajustes.':c==='net'?'Sin conexión a internet.':'La IA no pudo responder. Intenta de nuevo.',3500)}
+  toast(c==='rate'?'Se acabó el cupo gratis de IA por ahora; prueba más tarde.':c==='badkey'?'La clave de Gemini no funciona. Revísala en Ajustes.':c==='net'?'Sin conexión a internet.':c==='timeout'?'La IA se demoró demasiado. Intenta de nuevo.':'La IA no pudo responder. Intenta de nuevo.',3500)}
 async function busy(btn,fn){const t=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spin"></span>Pensando…';try{await fn()}catch(e){aiErr(e)}finally{btn.disabled=false;btn.innerHTML=t}}
 const SEC_TXT='Secciones válidas: '+SECS.join(', ')+'.';
 
@@ -330,7 +333,7 @@ Conviértelo en productos para la lista de compras.
 - Nombre con mayúscula inicial y sin la cantidad.
 Ya está en la lista: ${items.filter(i=>!i.done).map(i=>i.name).join(', ')||'nada'} (si repite uno, devuélvelo con el mismo nombre para sumarlo).
 ${SEC_TXT}
-Formato: {"items":[{"name":"Leche entera Colun","qty":3,"unit":"cajas","section":"Lácteos y huevos"}]}. qty es número o null; unit corta (kg, g, l, ml, un, cajas, paquetes, latas…) o "".`);
+Formato: {"items":[{"name":"Leche entera Colun","qty":3,"unit":"cajas","section":"Lácteos y huevos"}]}. qty es número o null; unit corta (kg, g, l, ml, un, cajas, paquetes, latas…) o "".`,{fast:true,timeout:15000});
   return (r?.items||[]).filter(x=>x&&x.name).map(x=>({name:String(x.name),qty:typeof x.qty==='number'?x.qty:null,unit:String(x.unit||''),section:SECS.includes(x.section)?x.section:''}))}
 $('addf').onsubmit=async e=>{e.preventDefault();const v=$('addi').value.trim();if(!v)return;
   const local=()=>v.split(/\s*[,;\n]\s*/).filter(Boolean).map(parseLine);
@@ -356,36 +359,43 @@ $('expb').onclick=()=>{const todo=items.filter(i=>!i.done&&!i.exported);
   pan.querySelector('.stores').onclick=e=>{const b=e.target.closest('[data-st]');if(b)pickForStore(b.dataset.st,todo)}};
 
 async function pickForStore(k,todo){const st=STORES[k];
-  openSheet(`<div class="top"><h2>${esc(st.name)}</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div><p><span class="spin"></span>Revisando qué se puede pedir ahí…</p>`);
-  $('cl').onclick=closeSheet;
-  let can=new Set(todo.map(i=>i.id)),why={};
-  if(ls.get(AI_KEY,'')){try{
-    const r=await ask(`Tienda: ${st.name} (${st.kind}), en Chile.
-¿Cuáles de estos productos se pueden comprar en esa tienda online? Sé práctico: si normalmente se vende ahí, inclúyelo.
-Productos (id: nombre):\n${todo.map(i=>i.id+': '+i.name).join('\n')}
-Formato: {"si":["<id>"],"no":[{"id":"<id>","motivo":"pocas palabras"}]}`);
-    const no=(r?.no||[]).filter(x=>x&&x.id);if(Array.isArray(r?.si)||no.length){can=new Set(todo.map(i=>i.id).filter(id=>!no.some(x=>x.id===id)));no.forEach(x=>why[x.id]=String(x.motivo||''))}
-  }catch(e){if(e?.code!=='nokey')toast('La IA no respondió: revisa tú qué incluir.',3500)}}
-  if(!sh.classList.contains('on'))return;
+  // Se muestra al tiro con todo marcado; la IA (modelo rápido, sin buscar en la web) solo ajusta si responde a tiempo.
+  let can=new Set(todo.map(i=>i.id)),why={},touched=false,state=ls.get(AI_KEY,'')?'ai':'';
   const sel=new Set(can);
   const row=i=>`<li class="${sel.has(i.id)?'':'off'}"><label><input type="checkbox" data-id="${esc(i.id)}" ${sel.has(i.id)?'checked':''}><span>${esc(i.name)}${why[i.id]?` <small class="note">— ${esc(why[i.id])}</small>`:''}</span></label><span class="q" style="text-align:right">${esc(qtxt(i.qty,i.unit))}</span></li>`;
-  const yes=todo.filter(i=>can.has(i.id)),no=todo.filter(i=>!can.has(i.id));
-  openSheet(`<div class="top"><h2>${esc(st.name)}</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
-  <h3>Se puede pedir (${yes.length})</h3><ul class="ing pick">${yes.map(row).join('')||'<li class="note">Nada de tu lista.</li>'}</ul>
-  ${no.length?`<h3 style="margin-top:16px">No se incluirá (${no.length})</h3><p class="note" style="margin:4px 0">Márcalo si igual quieres pedirlo ahí.</p><ul class="ing pick">${no.map(row).join('')}</ul>`:''}
-  <button class="pri" id="exgo" style="width:100%;margin-top:12px"></button>`);
-  const upd=()=>{$('exgo').textContent=`Exportar ${sel.size} ${sel.size===1?'producto':'productos'}`;$('exgo').disabled=!sel.size};upd();
-  $('cl').onclick=closeSheet;
-  pan.onchange=e=>{const id=e.target.dataset.id;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);e.target.closest('li').className=e.target.checked?'':'off';upd()};
-  $('exgo').onclick=async()=>{pan.onchange=null;const chosen=todo.filter(i=>sel.has(i.id));const txt=buildPrompt(st,chosen);
-    for(const i of chosen){try{await store.update('list',i.id,{exported:{store:k,at:Date.now()}})}catch(e){fail(e);break}}
-    openSheet(`<div class="top"><h2>Pedido listo</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
-    <p class="note" style="margin-top:0">Copia este texto y pégaselo a Claude con Claude in Chrome activo y tu sesión de ${esc(st.name)} iniciada. Lo exportado queda en rojo y tachado en la lista: bórralo cuando la compra se concrete.</p>
-    <textarea id="prompt" readonly></textarea>
-    <div class="row" style="margin-top:10px"><button class="pri" id="cp" style="flex:1">Copiar</button>${navigator.share?'<button class="ghost" id="shr" style="flex:1">Compartir</button>':''}</div>`);
-    $('prompt').value=txt;$('cl').onclick=closeSheet;
-    $('cp').onclick=async()=>{try{await navigator.clipboard.writeText(txt);toast('Prompt copiado')}catch{$('prompt').select();toast('Selecciona y copia el texto')}};
-    $('shr')&&($('shr').onclick=()=>navigator.share({text:txt}).catch(()=>{}))}}
+  const upd=()=>{$('exgo').textContent=`Exportar ${sel.size} ${sel.size===1?'producto':'productos'}`;$('exgo').disabled=!sel.size};
+  const draw=keep=>{const yes=todo.filter(i=>can.has(i.id)),no=todo.filter(i=>!can.has(i.id));
+    openSheet(`<div class="top"><h2>${esc(st.name)}</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
+    ${state==='ai'?'<p class="note" style="margin-top:0"><span class="spin"></span>La IA está revisando qué no venden ahí; puedes exportar sin esperar.</p>':''}
+    <h3>Se puede pedir (${yes.length})</h3><ul class="ing pick">${yes.map(row).join('')||'<li class="note">Nada de tu lista.</li>'}</ul>
+    ${no.length?`<h3 style="margin-top:16px">No se incluirá (${no.length})</h3><p class="note" style="margin:4px 0">Márcalo si igual quieres pedirlo ahí.</p><ul class="ing pick">${no.map(row).join('')}</ul>`:''}
+    <button class="pri" id="exgo" style="width:100%;margin-top:12px"></button>`,keep);
+    upd();$('cl').onclick=()=>{state='';closeSheet()};
+    pan.onchange=e=>{const id=e.target.dataset.id;if(!id)return;touched=true;e.target.checked?sel.add(id):sel.delete(id);e.target.closest('li').className=e.target.checked?'':'off';upd()};
+    $('exgo').onclick=()=>{state='';exportNow(k,st,todo.filter(i=>sel.has(i.id)))}};
+  draw();
+  if(state!=='ai')return;
+  try{
+    const r=await ask(`Tienda: ${st.name} (${st.kind}), en Chile.
+Responde de inmediato, con sentido común y sin buscar nada: ¿cuáles de estos productos NO se venden normalmente en esa tienda? Ante la duda, considéralo vendible.
+Productos (id: nombre):\n${todo.map(i=>i.id+': '+i.name).join('\n')}
+Formato: {"no":[{"id":"<id>","motivo":"pocas palabras"}]}`,{fast:true,timeout:8000});
+    if(state!=='ai')return;
+    const no=(r?.no||[]).filter(x=>x&&x.id&&can.has(x.id));
+    no.forEach(x=>{can.delete(x.id);why[x.id]=String(x.motivo||'');if(!touched)sel.delete(x.id)});
+  }catch(e){if(state==='ai'&&e?.code!=='nokey')toast('La IA no respondió a tiempo: revisa tú qué incluir.',3500)}
+  if(state!=='ai'||!sh.classList.contains('on'))return;
+  state='';draw(1)}
+
+async function exportNow(k,st,chosen){const txt=buildPrompt(st,chosen);
+  for(const i of chosen){try{await store.update('list',i.id,{exported:{store:k,at:Date.now()}})}catch(e){fail(e);break}}
+  openSheet(`<div class="top"><h2>Pedido listo</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
+  <p class="note" style="margin-top:0">Copia este texto y pégaselo a Claude con Claude in Chrome activo y tu sesión de ${esc(st.name)} iniciada. Lo exportado queda en rojo y tachado en la lista: bórralo cuando la compra se concrete.</p>
+  <textarea id="prompt" readonly></textarea>
+  <div class="row" style="margin-top:10px"><button class="pri" id="cp" style="flex:1">Copiar</button>${navigator.share?'<button class="ghost" id="shr" style="flex:1">Compartir</button>':''}</div>`);
+  $('prompt').value=txt;$('cl').onclick=closeSheet;
+  $('cp').onclick=async()=>{try{await navigator.clipboard.writeText(txt);toast('Prompt copiado')}catch{$('prompt').select();toast('Selecciona y copia el texto')}};
+  $('shr')&&($('shr').onclick=()=>navigator.share({text:txt}).catch(()=>{}))}
 
 function buildPrompt(st,list){
   return `Necesito que llenes mi carrito de compras en ${st.name} (${st.url}). Usa mi navegador, donde ya tengo la sesión iniciada.
@@ -407,7 +417,7 @@ $('sortai').onclick=()=>{const todo=items.filter(i=>!i.done);if(!todo.length)ret
   busy($('sortai'),async()=>{
     const r=await ask(`Clasifica cada producto en la sección de supermercado donde se encuentra. ${SEC_TXT}
 Productos (id: nombre):\n${todo.map(i=>i.id+': '+i.name).join('\n')}
-Formato: {"sections":{"<id>":"<sección>"}}`);
+Formato: {"sections":{"<id>":"<sección>"}}`,{fast:true});
     const m=r?.sections||{};let n=0;
     for(const i of todo){const s=m[i.id];if(SECS.includes(s)&&s!==i.section){try{await store.update('list',i.id,{section:s});n++}catch(e){fail(e);break}}}
     toast(n?'Lista ordenada por pasillo':'Ya estaba ordenada')})};

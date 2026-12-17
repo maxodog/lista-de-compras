@@ -57,6 +57,15 @@ main{max-width:760px;margin:auto;padding:16px}
 .it .q{color:var(--mut);font-size:14px;white-space:nowrap}
 .it .tag{display:block;font-size:13px;color:var(--mut)}
 .it.done .nm{text-decoration:line-through;color:var(--mut)}
+.it.exp .nm,.it.exp .q{text-decoration:line-through;color:#c62828}
+.it .tag.ex{color:#c62828}.it .tag.ex button{background:none;min-height:0;padding:0 0 0 6px;color:#c62828;font-size:13px;text-decoration:underline;font-weight:500}
+.stores{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px;margin:8px 0}
+.stores button{aspect-ratio:1;background:#fff;border:1.5px solid var(--line);border-radius:18px;display:grid;place-items:center;padding:14px}
+.stores button:hover{border-color:var(--mid)}
+.stores img{width:100%;max-width:72px;aspect-ratio:1;object-fit:contain;border-radius:12px}
+.stores button.full{position:relative}.stores button.full::after{content:'FULL';position:absolute;right:8px;bottom:8px;background:#00a650;color:#fff;font:700 10px Inter,sans-serif;padding:2px 5px;border-radius:4px;font-style:italic}
+.out li span{color:var(--mut)}
+#prompt{min-height:220px;font-size:14px}
 .x{background:none;min-width:44px;padding:0;color:var(--mut);font-size:22px;font-weight:400}
 .empty{text-align:center;padding:40px 16px;color:var(--mut)}
 .empty b{display:block;font:700 22px Rubik,sans-serif;color:var(--ink);margin-bottom:6px}
@@ -124,9 +133,11 @@ ol.st{padding-left:22px}ol.st li{margin-bottom:10px}
     <button class="pri" type="submit" id="addb">Agregar</button>
   </form>
   <div class="bar">
+    <button class="sm pri" id="expb">Exportar pedido</button>
     <button class="sm ghost" id="sortai">Ordenar por pasillo (IA)</button>
     <button class="sm ghost" id="clean">Quitar comprados</button>
     <button class="sm ghost" id="copyl">Copiar lista</button>
+    <button class="sm ghost" id="cleanx" hidden>Quitar exportados</button>
   </div>
   <div id="list"></div>
 </section>
@@ -286,14 +297,15 @@ function parseLine(s){s=s.trim().replace(new RegExp('^('+Object.keys(NUMW).sort(
 
 function renderList(){
   const L=$('list');
-  if(!items.length){L.innerHTML='<div class="empty"><b>La lista está vacía</b>Escribe arriba, pídele algo a la IA o agrega una receta.</div>';return}
+  if(!items.length){$('cleanx').hidden=true;L.innerHTML='<div class="empty"><b>La lista está vacía</b>Escribe arriba, pídele algo a la IA o agrega una receta.</div>';return}
+  $('cleanx').hidden=!items.some(i=>i.exported&&!i.done);
   const groups={};for(const it of items){const s=it.section||'Sin ordenar';(groups[s]??=[]).push(it)}
   const order=[...SECS,'Sin ordenar'].filter(s=>groups[s]).concat(Object.keys(groups).filter(s=>!SECS.includes(s)&&s!=='Sin ordenar'));
   L.innerHTML=order.map(s=>{const g=groups[s].sort((a,b)=>(a.done-b.done)||norm(a.name).localeCompare(norm(b.name)));
-    return `<div class="sec"><h3>${esc(s)}<span>${g.filter(i=>!i.done).length}</span></h3>${g.map(i=>`<div class="it${i.done?' done':''}"><label><input type="checkbox" data-id="${esc(i.id)}" ${i.done?'checked':''}><span><span class="nm">${esc(i.name)}</span>${i.recipes?.length?`<span class="tag">para ${esc(i.recipes.join(', '))}</span>`:''}</span></label><span class="q">${esc(qtxt(i.qty,i.unit))}</span><button class="x" data-del="${esc(i.id)}" aria-label="Quitar ${esc(i.name)}">×</button></div>`).join('')}</div>`}).join('');
+    return `<div class="sec"><h3>${esc(s)}<span>${g.filter(i=>!i.done).length}</span></h3>${g.map(i=>`<div class="it${i.done?' done':i.exported?' exp':''}"><label><input type="checkbox" data-id="${esc(i.id)}" ${i.done?'checked':''}><span><span class="nm">${esc(i.name)}</span>${i.recipes?.length?`<span class="tag">para ${esc(i.recipes.join(', '))}</span>`:''}${i.exported&&!i.done?`<span class="tag ex">Exportado a ${esc(STORES[i.exported.store]?.name||i.exported.store)}<button data-unexp="${esc(i.id)}">deshacer</button></span>`:''}</span></label><span class="q">${esc(qtxt(i.qty,i.unit))}</span><button class="x" data-del="${esc(i.id)}" aria-label="Quitar ${esc(i.name)}">×</button></div>`).join('')}</div>`}).join('');
 }
 $('list').addEventListener('change',e=>{const id=e.target.dataset.id;if(id)store.update('list',id,{done:e.target.checked}).catch(fail)});
-$('list').addEventListener('click',e=>{const id=e.target.dataset.del;if(id)store.del('list',id).catch(fail)});
+$('list').addEventListener('click',e=>{const id=e.target.dataset.del,u=e.target.dataset.unexp;if(id)store.del('list',id).catch(fail);if(u){e.preventDefault();store.update('list',u,{exported:null}).catch(fail)}});
 
 async function addItems(arr,recipeName){
   let n=0;
@@ -328,6 +340,70 @@ $('addf').onsubmit=async e=>{e.preventDefault();const v=$('addi').value.trim();i
     if(!arr.length)return toast('No encontré qué agregar.');
     $('addi').value='';const n=await addItems(arr);toast(n>1?`${n} cosas agregadas`:'Agregado')})};
 
+// ================= exportar pedido (prompt para que Claude llene el carrito) =================
+const STORES={
+  easy:{name:'Easy',domain:'easy.cl',url:'https://www.easy.cl',kind:'tienda de mejoramiento del hogar (construcción, ferretería, jardín, baño, cocina, limpieza, electro)'},
+  sodimac:{name:'Sodimac',domain:'sodimac.cl',url:'https://www.sodimac.cl',kind:'tienda de mejoramiento del hogar (construcción, ferretería, jardín, muebles, limpieza, electro)'},
+  ml:{name:'Mercado Libre Full',domain:'mercadolibre.cl',url:'https://www.mercadolibre.cl',kind:'marketplace; solo productos con envío Full (casi todo lo no perecible: despensa, bebidas, limpieza, higiene, hogar, tecnología; no frescos, carnes, congelados ni panadería)',full:true},
+  jumbo:{name:'Jumbo',domain:'jumbo.cl',url:'https://www.jumbo.cl',kind:'supermercado completo (frescos, carnes, lácteos, panadería, despensa, congelados, bebidas, limpieza, higiene, algo de hogar)'},
+  lider:{name:'Líder',domain:'lider.cl',url:'https://www.lider.cl',kind:'supermercado completo (frescos, carnes, lácteos, panadería, despensa, congelados, bebidas, limpieza, higiene, algo de hogar)'},
+};
+const logo=d=>`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=128`;
+$('expb').onclick=()=>{const todo=items.filter(i=>!i.done&&!i.exported);
+  if(!todo.length)return toast(items.some(i=>i.exported&&!i.done)?'Todo lo pendiente ya está exportado.':'No hay nada pendiente para exportar.');
+  openSheet(`<div class="top"><h2>¿Dónde compras?</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
+  <div class="stores">${Object.entries(STORES).map(([k,v])=>`<button data-st="${k}" class="${v.full?'full':''}" aria-label="${esc(v.name)}" title="${esc(v.name)}"><img alt="${esc(v.name)}" src="${logo(v.domain)}"></button>`).join('')}</div>`);
+  $('cl').onclick=closeSheet;
+  pan.querySelector('.stores').onclick=e=>{const b=e.target.closest('[data-st]');if(b)pickForStore(b.dataset.st,todo)}};
+
+async function pickForStore(k,todo){const st=STORES[k];
+  openSheet(`<div class="top"><h2>${esc(st.name)}</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div><p><span class="spin"></span>Revisando qué se puede pedir ahí…</p>`);
+  $('cl').onclick=closeSheet;
+  let can=new Set(todo.map(i=>i.id)),why={};
+  if(ls.get(AI_KEY,'')){try{
+    const r=await ask(`Tienda: ${st.name} (${st.kind}), en Chile.
+¿Cuáles de estos productos se pueden comprar en esa tienda online? Sé práctico: si normalmente se vende ahí, inclúyelo.
+Productos (id: nombre):\n${todo.map(i=>i.id+': '+i.name).join('\n')}
+Formato: {"si":["<id>"],"no":[{"id":"<id>","motivo":"pocas palabras"}]}`);
+    const no=(r?.no||[]).filter(x=>x&&x.id);if(Array.isArray(r?.si)||no.length){can=new Set(todo.map(i=>i.id).filter(id=>!no.some(x=>x.id===id)));no.forEach(x=>why[x.id]=String(x.motivo||''))}
+  }catch(e){if(e?.code!=='nokey')toast('La IA no respondió: revisa tú qué incluir.',3500)}}
+  if(!sh.classList.contains('on'))return;
+  const sel=new Set(can);
+  const row=i=>`<li class="${sel.has(i.id)?'':'off'}"><label><input type="checkbox" data-id="${esc(i.id)}" ${sel.has(i.id)?'checked':''}><span>${esc(i.name)}${why[i.id]?` <small class="note">— ${esc(why[i.id])}</small>`:''}</span></label><span class="q" style="text-align:right">${esc(qtxt(i.qty,i.unit))}</span></li>`;
+  const yes=todo.filter(i=>can.has(i.id)),no=todo.filter(i=>!can.has(i.id));
+  openSheet(`<div class="top"><h2>${esc(st.name)}</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
+  <h3>Se puede pedir (${yes.length})</h3><ul class="ing pick">${yes.map(row).join('')||'<li class="note">Nada de tu lista.</li>'}</ul>
+  ${no.length?`<h3 style="margin-top:16px">No se incluirá (${no.length})</h3><p class="note" style="margin:4px 0">Márcalo si igual quieres pedirlo ahí.</p><ul class="ing pick">${no.map(row).join('')}</ul>`:''}
+  <button class="pri" id="exgo" style="width:100%;margin-top:12px"></button>`);
+  const upd=()=>{$('exgo').textContent=`Exportar ${sel.size} ${sel.size===1?'producto':'productos'}`;$('exgo').disabled=!sel.size};upd();
+  $('cl').onclick=closeSheet;
+  pan.onchange=e=>{const id=e.target.dataset.id;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);e.target.closest('li').className=e.target.checked?'':'off';upd()};
+  $('exgo').onclick=async()=>{pan.onchange=null;const chosen=todo.filter(i=>sel.has(i.id));const txt=buildPrompt(st,chosen);
+    for(const i of chosen){try{await store.update('list',i.id,{exported:{store:k,at:Date.now()}})}catch(e){fail(e);break}}
+    openSheet(`<div class="top"><h2>Pedido listo</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
+    <p class="note" style="margin-top:0">Copia este texto y pégaselo a Claude con Claude in Chrome activo y tu sesión de ${esc(st.name)} iniciada. Lo exportado queda en rojo y tachado en la lista: bórralo cuando la compra se concrete.</p>
+    <textarea id="prompt" readonly></textarea>
+    <div class="row" style="margin-top:10px"><button class="pri" id="cp" style="flex:1">Copiar</button>${navigator.share?'<button class="ghost" id="shr" style="flex:1">Compartir</button>':''}</div>`);
+    $('prompt').value=txt;$('cl').onclick=closeSheet;
+    $('cp').onclick=async()=>{try{await navigator.clipboard.writeText(txt);toast('Prompt copiado')}catch{$('prompt').select();toast('Selecciona y copia el texto')}};
+    $('shr')&&($('shr').onclick=()=>navigator.share({text:txt}).catch(()=>{}))}}
+
+function buildPrompt(st,list){
+  return `Necesito que llenes mi carrito de compras en ${st.name} (${st.url}). Usa mi navegador, donde ya tengo la sesión iniciada.
+
+Para cada producto de la lista:
+- Búscalo y agrega al carrito la opción que mejor calce. Si indico marca, tamaño o tipo, respétalos; si no, elige la más conveniente en precio por unidad, de marca conocida.
+- Usa la cantidad indicada (si no hay cantidad, 1).
+${st.full?'- Solo productos con envío Full de Mercado Libre.\n':''}- Si algo no está disponible, agrega un reemplazo equivalente y avísame; si no hay nada parecido, sáltalo.
+
+No pagues ni confirmes la compra: deja el carrito listo para que yo lo revise. Al final dame un resumen con lo agregado (producto elegido, cantidad y precio), los reemplazos, lo que no encontraste y el total del carrito.
+
+Lista (${list.length}):
+${list.map(i=>'- '+i.name+(i.qty!=null||i.unit?' — '+qtxt(i.qty??1,i.unit):'')).join('\n')}`}
+
+$('cleanx').onclick=async()=>{const d=items.filter(i=>i.exported&&!i.done);
+  for(const i of d){try{await store.del('list',i.id)}catch(e){fail(e);break}}toast(`${d.length} exportados quitados`)};
+
 $('sortai').onclick=()=>{const todo=items.filter(i=>!i.done);if(!todo.length)return toast('No hay nada por ordenar.');
   busy($('sortai'),async()=>{
     const r=await ask(`Clasifica cada producto en la sección de supermercado donde se encuentra. ${SEC_TXT}
@@ -353,7 +429,7 @@ $('q').oninput=renderGrid;
 $('grid').onclick=e=>{const b=e.target.closest('[data-r]');if(b)openRecipe(recipes.find(r=>r.id===b.dataset.r))};
 
 const sh=$('sh'),pan=$('pan');
-function openSheet(html,keep){const y=pan.scrollTop;pan.innerHTML=html;sh.classList.add('on');pan.scrollTop=keep?y:0;document.body.style.overflow='hidden'}
+function openSheet(html,keep){const y=pan.scrollTop;pan.onchange=null;pan.innerHTML=html;sh.classList.add('on');pan.scrollTop=keep?y:0;document.body.style.overflow='hidden'}
 function closeSheet(){sh.classList.remove('on');document.body.style.overflow=''}
 sh.onclick=e=>{if(e.target===sh)closeSheet()};
 addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});

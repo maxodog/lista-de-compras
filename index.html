@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Lista de compras</title>
 <meta name="description" content="Lista de compras y recetario con ayuda de IA.">
-<meta name="theme-color" content="#d63b25">
+<meta name="theme-color" content="#1E5A9C">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -15,22 +15,22 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;
---bg:light-dark(#ffffff,#16110f);--ink:light-dark(#1c1412,#f6eee9);--mut:light-dark(#6f625d,#b3a69f);
---line:light-dark(#ece4df,#2e2522);--card:light-dark(#faf6f3,#211a17);
---red:#d63b25;--redd:light-dark(#b52e1b,#ff6a52);--grn:light-dark(#2d7a4a,#5fc488);--yel:#ffd23f;--on:#fff}
+:root{color-scheme:light;
+--bg:#ffffff;--ink:#1E5A9C;--mut:rgb(30 90 156/.78);
+--line:#BFE3FA;--card:#EAF6FF;
+--red:#1E5A9C;--redd:#1E5A9C;--grn:#3E8FD6;--yel:#BFE3FA;--on:#fff;--sky:#7FC4F2;--mid:#3E8FD6}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
 h1,h2,h3{font-family:Rubik,system-ui,sans-serif;line-height:1.08;margin:0}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--card);font-weight:600}
 button:disabled{opacity:.6;cursor:default}
-button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
 input,select,textarea{font-size:16px;border:1.5px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 12px;min-height:44px;width:100%}
 textarea{min-height:110px;resize:vertical}
 a{color:var(--redd)}
 .pri{background:var(--red);color:var(--on)}
-.ai{background:var(--yel);color:#1c1412}
+.ai{background:var(--yel);color:#1E5A9C}
 .ghost{background:transparent;border:1.5px solid var(--line)}
 .sm{min-height:36px;padding:0 12px;font-size:14px}
 header{background:var(--red);color:var(--on);padding:calc(14px + env(safe-area-inset-top)) 16px 18px}
@@ -62,11 +62,11 @@ main{max-width:760px;margin:auto;padding:16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:14px}
 .rc{background:var(--card);border-radius:16px;overflow:hidden;padding:0;text-align:left;display:flex;flex-direction:column;min-height:0;font-weight:400}
 .ph{aspect-ratio:4/3;width:100%;object-fit:cover;display:block;background:var(--red)}
-.ph.no{display:grid;place-items:center;color:#fff;font:800 44px Rubik,sans-serif;background:linear-gradient(135deg,#d63b25,#f08a24)}
+.ph.no{display:grid;place-items:center;color:#fff;font:800 44px Rubik,sans-serif;background:linear-gradient(135deg,#3E8FD6,#7FC4F2)}
 .rc div{padding:10px 12px 12px}
 .rc b{font:600 16px Rubik,sans-serif;display:block}
 .rc small{color:var(--mut)}
-nav{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
 nav button{flex:1;background:none;border-radius:0;min-height:62px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:13px;color:var(--mut)}
 nav button svg{width:24px;height:24px}
 nav button.on{color:var(--redd)}
@@ -90,7 +90,7 @@ ol.st{padding-left:22px}ol.st li{margin-bottom:10px}
 .pick input{width:24px;height:24px;min-height:0;flex:none;accent-color:var(--red)}
 .pick li.off span{text-decoration:line-through;color:var(--mut)}
 .note{font-size:13px;color:var(--mut)}
-.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:20;display:none;max-width:90vw}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1E5A9C;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:20;display:none;max-width:90vw}
 .idea{background:var(--card);border-radius:16px;padding:14px;margin-top:12px}
 .idea h3{font-size:20px}
 .idea p{margin:6px 0}

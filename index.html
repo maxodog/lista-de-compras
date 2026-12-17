@@ -342,17 +342,16 @@ $('addf').onsubmit=async e=>{e.preventDefault();const v=$('addi').value.trim();i
 
 // ================= exportar pedido (prompt para que Claude llene el carrito) =================
 const STORES={
-  easy:{name:'Easy',domain:'easy.cl',url:'https://www.easy.cl',kind:'tienda de mejoramiento del hogar (construcción, ferretería, jardín, baño, cocina, limpieza, electro)'},
-  sodimac:{name:'Sodimac',domain:'sodimac.cl',url:'https://www.sodimac.cl',kind:'tienda de mejoramiento del hogar (construcción, ferretería, jardín, muebles, limpieza, electro)'},
-  ml:{name:'Mercado Libre Full',domain:'mercadolibre.cl',url:'https://www.mercadolibre.cl',kind:'marketplace; solo productos con envío Full (casi todo lo no perecible: despensa, bebidas, limpieza, higiene, hogar, tecnología; no frescos, carnes, congelados ni panadería)',full:true},
-  jumbo:{name:'Jumbo',domain:'jumbo.cl',url:'https://www.jumbo.cl',kind:'supermercado completo (frescos, carnes, lácteos, panadería, despensa, congelados, bebidas, limpieza, higiene, algo de hogar)'},
-  lider:{name:'Líder',domain:'lider.cl',url:'https://www.lider.cl',kind:'supermercado completo (frescos, carnes, lácteos, panadería, despensa, congelados, bebidas, limpieza, higiene, algo de hogar)'},
+  easy:{name:'Easy',img:'https://easycl.vtexassets.com/assets/vtex.file-manager-graphql/images/97740859-8d6b-4562-ad02-d6fd37c14e32___bab6e437e21af76315174bd3b460d74a.svg',domain:'easy.cl',url:'https://www.easy.cl',kind:'tienda de mejoramiento del hogar (construcción, ferretería, jardín, baño, cocina, limpieza, electro)'},
+  sodimac:{name:'Sodimac',img:'https://www.google.com/s2/favicons?domain=www.sodimac.cl&sz=256',domain:'sodimac.cl',url:'https://www.sodimac.cl',kind:'tienda de mejoramiento del hogar (construcción, ferretería, jardín, muebles, limpieza, electro)'},
+  ml:{name:'Mercado Libre Full',img:'https://www.google.com/s2/favicons?domain=www.mercadolibre.cl&sz=256',domain:'mercadolibre.cl',url:'https://www.mercadolibre.cl',kind:'marketplace; solo productos con envío Full (casi todo lo no perecible: despensa, bebidas, limpieza, higiene, hogar, tecnología; no frescos, carnes, congelados ni panadería)',full:true},
+  jumbo:{name:'Jumbo',img:'https://www.google.com/s2/favicons?domain=www.jumbo.cl&sz=256',domain:'jumbo.cl',url:'https://www.jumbo.cl',kind:'supermercado completo (frescos, carnes, lácteos, panadería, despensa, congelados, bebidas, limpieza, higiene, algo de hogar)'},
+  lider:{name:'Líder',img:'https://i5.walmartimages.com/dfw/63fd9f59-d262/67b16aa4-b90c-4967-b084-ac9d9f16991c/v1/chile-lider-logo.svg',bg:'#0071ce',domain:'lider.cl',url:'https://www.lider.cl',kind:'supermercado completo (frescos, carnes, lácteos, panadería, despensa, congelados, bebidas, limpieza, higiene, algo de hogar)'},
 };
-const logo=d=>`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=128`;
 $('expb').onclick=()=>{const todo=items.filter(i=>!i.done&&!i.exported);
   if(!todo.length)return toast(items.some(i=>i.exported&&!i.done)?'Todo lo pendiente ya está exportado.':'No hay nada pendiente para exportar.');
   openSheet(`<div class="top"><h2>¿Dónde compras?</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
-  <div class="stores">${Object.entries(STORES).map(([k,v])=>`<button data-st="${k}" class="${v.full?'full':''}" aria-label="${esc(v.name)}" title="${esc(v.name)}"><img alt="${esc(v.name)}" src="${logo(v.domain)}"></button>`).join('')}</div>`);
+  <div class="stores">${Object.entries(STORES).map(([k,v])=>`<button data-st="${k}" class="${v.full?'full':''}" ${v.bg?`style="background:${v.bg};border-color:${v.bg}"`:''} aria-label="${esc(v.name)}" title="${esc(v.name)}"><img alt="${esc(v.name)}" src="${v.img}"></button>`).join('')}</div>`);
   $('cl').onclick=closeSheet;
   pan.querySelector('.stores').onclick=e=>{const b=e.target.closest('[data-st]');if(b)pickForStore(b.dataset.st,todo)}};
 

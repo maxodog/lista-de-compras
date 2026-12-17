@@ -176,17 +176,18 @@ let items=[],recipes=[],tab='lista';
 function toast(t,ms=2800){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>e.style.display='none',ms)}
 
 // ================= STORE (local o Firebase) =================
+const CC={list:'compras-lista',recipes:'compras-recetas'};
 const store={mode:'local',user:null,fb:null,unsubs:[],
   local:{list:ls.get('lc:list',[]),recipes:ls.get('lc:recipes',[])},
   emit(){if(this.mode==='local'){items=this.local.list;recipes=this.local.recipes}renderList();renderGrid();renderBanner()},
   saveLocal(c){ls.set('lc:'+c,this.local[c])},
-  async add(c,data){if(this.mode==='cloud'){const{f,db}=this.fb;await f.addDoc(f.collection(db,'users',this.user.uid,c),data);return}
+  async add(c,data){if(this.mode==='cloud'){const{f,db}=this.fb;await f.addDoc(f.collection(db,'users',this.user.uid,CC[c]),data);return}
     this.local[c].push({id:uid(),...data});this.saveLocal(c);this.emit()},
-  async update(c,id,patch){if(this.mode==='cloud'){const{f,db}=this.fb;await f.updateDoc(f.doc(db,'users',this.user.uid,c,id),patch);return}
+  async update(c,id,patch){if(this.mode==='cloud'){const{f,db}=this.fb;await f.updateDoc(f.doc(db,'users',this.user.uid,CC[c],id),patch);return}
     const x=this.local[c].find(d=>d.id===id);if(x)Object.assign(x,patch);this.saveLocal(c);this.emit()},
-  async set(c,id,data){if(this.mode==='cloud'){const{f,db}=this.fb;await f.setDoc(f.doc(db,'users',this.user.uid,c,id),data);return}
+  async set(c,id,data){if(this.mode==='cloud'){const{f,db}=this.fb;await f.setDoc(f.doc(db,'users',this.user.uid,CC[c],id),data);return}
     const i=this.local[c].findIndex(d=>d.id===id);if(i>=0)this.local[c][i]={id,...data};else this.local[c].push({id,...data});this.saveLocal(c);this.emit()},
-  async del(c,id){if(this.mode==='cloud'){const{f,db}=this.fb;await f.deleteDoc(f.doc(db,'users',this.user.uid,c,id));return}
+  async del(c,id){if(this.mode==='cloud'){const{f,db}=this.fb;await f.deleteDoc(f.doc(db,'users',this.user.uid,CC[c],id));return}
     this.local[c]=this.local[c].filter(d=>d.id!==id);this.saveLocal(c);this.emit()},
 };
 function fail(e){console.warn(e);if(String(e?.code||'').includes('permission'))toast('Sin permiso para guardar. Revisa la sesión en Ajustes.');else toast('No se pudo guardar. Intenta de nuevo.')}
@@ -200,7 +201,6 @@ async function initFirebase(){
     let db;try{db=f.initializeFirestore(a,{localCache:f.persistentLocalCache({tabManager:f.persistentMultipleTabManager()})})}catch{db=f.getFirestore(a)}
     const au=auth.getAuth(a);
     store.fb={f,db,auth,au};
-    auth.getRedirectResult(au).catch(e=>console.warn(e));
     auth.onAuthStateChanged(au,u=>onUser(u));
   }catch(e){console.warn(e);store.fbError=true;renderBanner()}
 }
@@ -210,20 +210,39 @@ async function onUser(u){
   store.mode='cloud';const{f,db}=store.fb;
   // subir lo que había en el teléfono antes de iniciar sesión
   for(const c of['list','recipes']){const loc=store.local[c];if(!loc.length)continue;
-    try{for(const d of loc){const{id,...data}=d;await f.setDoc(f.doc(db,'users',u.uid,c,id),data)}
+    try{for(const d of loc){const{id,...data}=d;await f.setDoc(f.doc(db,'users',u.uid,CC[c],id),data)}
       store.local[c]=[];store.saveLocal(c);toast('Lo guardado en este teléfono se subió a tu cuenta')}catch(e){console.warn(e)}}
-  const sub=(c,cb)=>store.unsubs.push(f.onSnapshot(f.collection(db,'users',u.uid,c),s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),e=>{console.warn(e);toast('No se pudo leer la nube.')}));
+  const sub=(c,cb)=>store.unsubs.push(f.onSnapshot(f.collection(db,'users',u.uid,CC[c]),s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),e=>{console.warn(e);toast(String(e?.code).includes('permission')?'La nube rechazó el acceso: revisa las reglas de Firestore.':'No se pudo leer la nube.',4000)}));
   sub('list',a=>{items=a;renderList();renderBanner()});
   sub('recipes',a=>{recipes=a;renderGrid();renderList()});
 }
-async function signIn(){const{auth,au}=store.fb||{};if(!au)return toast('La nube no está disponible.');
-  const p=new auth.GoogleAuthProvider();
-  try{await auth.signInWithPopup(au,p)}catch(e){if(/popup|cancelled|operation-not-supported/.test(e?.code||''))await auth.signInWithRedirect(au,p);else{console.warn(e);toast('No se pudo iniciar sesión.')}}}
+// Mismo esquema que los juegos: el nombre de usuario se convierte en un correo interno.
+const ukey=n=>String(n||'').trim().toLowerCase().replace(/\s+/g,' ');
+function emailOf(name){const b=new TextEncoder().encode(ukey(name));let s='';
+  for(const c of b)s+=(c>=97&&c<=122)||(c>=48&&c<=57)?String.fromCharCode(c):'_'+c.toString(16).padStart(2,'0');
+  return s+'@usuarios.dioc.juego'}
+const AUTH_MSG={'auth/invalid-credential':'Usuario o contraseña incorrectos.','auth/wrong-password':'Usuario o contraseña incorrectos.','auth/user-not-found':'Usuario o contraseña incorrectos.',
+  'auth/invalid-login-credentials':'Usuario o contraseña incorrectos.','auth/email-already-in-use':'Ese usuario ya existe: entra con él.','auth/weak-password':'La contraseña debe tener al menos 6 caracteres.',
+  'auth/too-many-requests':'Demasiados intentos. Espera unos minutos.','auth/network-request-failed':'Sin conexión a internet.','auth/invalid-email':'Ese nombre no se puede usar. Prueba con letras y números.'};
+function signIn(){const{auth,au}=store.fb||{};if(!au)return toast('La nube no está disponible.');
+  openSheet(`<div class="top"><h2>Entrar</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
+  <p class="note" style="margin-top:0">Usa el mismo usuario y contraseña de tus juegos, o crea uno nuevo.</p>
+  <form id="lf"><label class="lbl" for="lu">Usuario</label><input id="lu" autocomplete="username" required>
+  <label class="lbl" for="lp">Contraseña</label><input id="lp" type="password" autocomplete="current-password" required minlength="6">
+  <p class="note" id="le" style="color:var(--redd)"></p>
+  <div class="row"><button class="pri" id="lin" style="flex:1">Entrar</button><button type="button" class="ghost" id="lnew" style="flex:1">Crear usuario</button></div></form>`);
+  $('cl').onclick=closeSheet;$('lu').focus();
+  const go=async create=>{const n=$('lu').value.trim(),pw=$('lp').value;if(!n||!pw){$('le').textContent='Escribe usuario y contraseña.';return}
+    for(const b of[$('lin'),$('lnew')])b.disabled=true;$('le').textContent='';
+    try{await(create?auth.createUserWithEmailAndPassword:auth.signInWithEmailAndPassword)(au,emailOf(n),pw);ls.set('lc:user',n);closeSheet();toast('Sesión iniciada')}
+    catch(e){console.warn(e);$('le').textContent=AUTH_MSG[e?.code]||('No se pudo entrar ('+(e?.code||'error')+').');for(const b of[$('lin'),$('lnew')])b.disabled=false}};
+  $('lf').onsubmit=e=>{e.preventDefault();go(false)};$('lnew').onclick=()=>go(true);
+  const last=ls.get('lc:user','');if(last){$('lu').value=last;$('lp').focus()}}
 
 function renderBanner(){const b=$('banner');let t='',btn='',fn=null;
   if(!CFG){t='Tus datos se guardan solo en este teléfono. Falta conectar la nube.';btn='Ver ajustes';fn=openSettings}
   else if(store.fbError){t='No se pudo conectar con la nube. Tus datos quedan en este teléfono por ahora.';btn='Reintentar';fn=()=>location.reload()}
-  else if(store.fb&&!store.user){t='Entra con Google para guardar tu lista y recetas en la nube y verlas en todos tus dispositivos.';btn='Entrar con Google';fn=signIn}
+  else if(store.fb&&!store.user){t='Entra con tu usuario de los juegos para guardar la lista y las recetas en la nube y verlas en todos tus dispositivos.';btn='Entrar';fn=signIn}
   b.classList.toggle('on',!!t);$('bannert').textContent=t;$('bannerb').textContent=btn;$('bannerb').onclick=fn;
   const left=items.filter(i=>!i.done).length;const rc=`${recipes.length} ${recipes.length===1?'receta':'recetas'}`;$('sub').textContent=left?`${left} por comprar · ${rc}`:`Nada pendiente · ${rc}`}
 
@@ -437,9 +456,9 @@ function openSettings(){
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   openSheet(`<div class="top"><h2>Ajustes</h2><button class="x" id="cl" aria-label="Cerrar">×</button></div>
   <div class="box"><h3>Cuenta y nube</h3>
-   ${!CFG?'<p>La nube todavía no está conectada: tus datos se guardan solo en este teléfono. Cuando se configure Firebase, al entrar con Google se suben solos.</p>'
-    :u?`<p class="ok">Sincronizando con ${esc(u.email||'tu cuenta')}</p><button class="sm ghost" id="out">Cerrar sesión</button>`
-    :`<p>Entra con Google para guardar en la nube y ver lo mismo en todos tus dispositivos.</p><button class="sm pri" id="in">Entrar con Google</button>`}
+   ${!CFG?'<p>La nube todavía no está conectada: tus datos se guardan solo en este teléfono. Cuando se configure Firebase, al entrar se suben solos.</p>'
+    :u?`<p class="ok">Sincronizando con el usuario ${esc(ls.get('lc:user','')||'de tus juegos')}</p><button class="sm ghost" id="out">Cerrar sesión</button>`
+    :`<p>Entra con tu usuario de los juegos para guardar en la nube y ver lo mismo en todos tus dispositivos.</p><button class="sm pri" id="in">Entrar</button>`}
   </div>
   <div class="box"><h3>IA (Gemini gratis)</h3>
    <p class="note">Crea una clave gratis en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> y pégala aquí. Se guarda solo en este dispositivo.</p>
@@ -453,7 +472,7 @@ function openSettings(){
     :ios?'<p>En Safari toca Compartir y luego «Agregar a inicio».</p>':'<p>En Chrome abre el menú ⋮ y toca «Instalar app» o «Agregar a pantalla principal».</p>'}
   </div>`);
   $('cl').onclick=closeSheet;
-  $('in')&&($('in').onclick=()=>{closeSheet();signIn()});
+  $('in')&&($('in').onclick=()=>signIn());
   $('out')&&($('out').onclick=async()=>{await store.fb.auth.signOut(store.fb.au);closeSheet();toast('Sesión cerrada')});
   $('inst')&&($('inst').onclick=async()=>{installEvt.prompt();await installEvt.userChoice;installEvt=null;closeSheet()});
   $('gks').onclick=()=>{ls.set(AI_KEY,$('gk').value.trim());ls.set(AI_MODEL,$('gm').value.trim());$('gkr').textContent='Guardada.'};

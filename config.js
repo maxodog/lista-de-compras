@@ -1,4 +1,7 @@
-// Configuración de Firebase (no es secreta: la protegen las reglas de firestore.rules).
-// Pega aquí el objeto firebaseConfig de tu proyecto (Firebase > Configuración del proyecto > Tus apps > Web).
-// Mientras sea null, la app guarda los datos solo en el dispositivo.
-window.FIREBASE_CONFIG = null;
+// Firebase: el mismo proyecto que usan los juegos de Max (D6 Crawler). La clave web no es secreta;
+// los datos los protegen las reglas de Firestore (ver firestore.rules).
+window.FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyCls47aZSnrwdSZSxDDpaCEfFW6zJftGY4',
+  authDomain: 'dungeon-in-one-card.firebaseapp.com',
+  projectId: 'dungeon-in-one-card'
+};

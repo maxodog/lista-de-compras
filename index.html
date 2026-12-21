@@ -236,11 +236,17 @@ async function onUser(u){
 // La app, al abrirse con sesión, pasa esos toques a la lista real y los borra de la copia.
 const WID_RE=/^[A-Za-z0-9]{20,40}$/;
 const FAV_BASE=['Leche','Pan','Huevos','Plátanos','Tomates','Paltas','Queso','Café','Papel higiénico'];
-{const m=location.hash.match(/widget=([A-Za-z0-9]+)/);if(m&&WID_RE.test(m[1])){ls.set('lc:widgetNew',m[1]);history.replaceState(null,'',location.pathname+location.search)}}
+// Enlace #widget=código: se guarda y se conecta apenas haya sesión (también si la app ya estaba abierta).
+async function widgetLink(){const m=location.hash.match(/widget=([A-Za-z0-9]+)/);if(!m||!WID_RE.test(m[1]))return;
+  ls.set('lc:widgetNew',m[1]);history.replaceState(null,'',location.pathname+location.search);
+  for(let i=0;i<40&&CFG&&!store.authReady;i++)await new Promise(r=>setTimeout(r,100));
+  if(store.user&&store.widgetCfg)widgetConnect();else toast('Inicia sesión (en Ajustes) para conectar el widget',5000)}
+async function widgetConnect(){const neu=ls.get('lc:widgetNew','');if(!neu||!store.widgetCfg)return;
+  try{await store.fb.f.setDoc(store.widgetCfg,{id:neu},{merge:true});ls.del('lc:widgetNew');toast('Widget conectado con tu lista',5000)}
+  catch(e){console.warn(e);toast(String(e?.code).includes('permission')?'No se pudo conectar el widget: faltan las reglas nuevas de Firestore.':'No se pudo conectar el widget. Revisa tu conexión.',6000)}}
 async function widgetStart(u){
   const{f,db}=store.fb,cfg=f.doc(db,'users',u.uid,'compras-ajustes','widget');store.widgetCfg=cfg;
-  const neu=ls.get('lc:widgetNew','');
-  if(neu){try{await f.setDoc(cfg,{id:neu},{merge:true});ls.del('lc:widgetNew');toast('Widget conectado con tu lista',3500)}catch(e){console.warn(e)}}
+  await widgetConnect();
   store.unsubs.push(f.onSnapshot(cfg,s=>{const d=s.data()||{};store.widgetFreq=d.freq||{};
     if(!WID_RE.test(d.id||'')){widgetSync();return}
     if(d.id!==store.widgetId){store.widgetId=d.id;store.widgetSent='';
@@ -281,7 +287,7 @@ async function hashAdd(){const m=location.hash.match(/^#agregar(?:=(.*))?$/);if(
   if(!v){$('addi').focus();return}
   for(let i=0;i<40&&CFG&&!store.authReady;i++)await new Promise(r=>setTimeout(r,100));
   $('addi').value=v.slice(0,300);$('addf').requestSubmit()}
-addEventListener('hashchange',hashAdd);
+addEventListener('hashchange',()=>{hashAdd();widgetLink()});
 // Mismo esquema que los juegos: el nombre de usuario se convierte en un correo interno.
 const ukey=n=>String(n||'').trim().toLowerCase().replace(/\s+/g,' ');
 function emailOf(name){const b=new TextEncoder().encode(ukey(name));let s='';
@@ -632,6 +638,9 @@ function openSettings(){
    <div class="row" style="margin-top:10px"><button class="sm pri" id="gks">Guardar clave</button><button class="sm ghost" id="gkt">Probar</button></div>
    <p class="note" id="gkr"></p>
   </div>
+  <div class="box"><h3>Widget del iPhone</h3>
+   ${store.widgetId?'<p class="ok">Conectado con tu lista</p>':ls.get('lc:widgetNew','')?'<p>Falta iniciar sesión para conectarlo.</p>':'<p>Sin conectar. Ábrelo con el enlace que te dio Claude.</p>'}
+  </div>
   <div class="box"><h3>Instalar en el celular</h3>
    ${standalone?'<p class="ok">Ya está instalada.</p>':installEvt?'<p>Agrégala a tu pantalla de inicio como una app.</p><button class="sm pri" id="inst">Instalar app</button>'
     :ios?'<p>En Safari toca Compartir y luego «Agregar a inicio».</p>':'<p>En Chrome abre el menú ⋮ y toca «Instalar app» o «Agregar a pantalla principal».</p>'}
@@ -647,7 +656,7 @@ function openSettings(){
 $('gear').onclick=openSettings;$('who').onclick=openSettings;
 
 // ================= arranque =================
-show(ls.get('lc:tab','lista'));renderIdeas();store.emit();initFirebase();hashAdd();
+show(ls.get('lc:tab','lista'));renderIdeas();store.emit();initFirebase();hashAdd();widgetLink();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>

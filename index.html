@@ -319,27 +319,41 @@ function renderBanner(){const b=$('banner');let t='',btn='',fn=null;
 // ================= IA (Gemini) =================
 const AI_KEY='lc:geminiKey',AI_MODEL='lc:geminiModel';
 const MODELS=()=>[ls.get(AI_MODEL,'')||'gemini-flash-latest','gemini-flash-lite-latest'];
+// Cada modelo tiene su propio tiempo límite: si el principal se demora (piensa demasiado), queda tiempo para el de respaldo.
+// thinkingLevel 'low' acorta mucho la espera en los modelos Gemini 3.x; si el modelo no lo acepta, se reintenta sin él.
+let NO_THINK_CFG=false;
 async function ask(prompt,{images=[],fast=false,timeout=45000}={}){
   const key=ls.get(AI_KEY,'');if(!key)throw{code:'nokey'};
   const parts=[{text:prompt+'\n\nResponde únicamente con JSON válido, sin texto adicional.'},...images.map(b=>({inline_data:{mime_type:'image/jpeg',data:b}}))];
+  const models=[...new Set(fast?['gemini-flash-lite-latest',...MODELS()]:MODELS())],end=Date.now()+timeout;
   let last;
-  const models=fast?['gemini-flash-lite-latest',...MODELS()]:MODELS(),ac=new AbortController(),tm=setTimeout(()=>ac.abort(),timeout);
-  try{
-  for(const m of [...new Set(models)]){
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,{signal:ac.signal,method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
-      body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:.4}})}).catch(e=>{if(e?.name==='AbortError')throw{code:'timeout'};return null});
-    if(!r){last={code:'net'};continue}
-    if(r.status===429||r.status===404||r.status>=500){last={code:r.status===429?'rate':'http'+r.status};continue}
-    if(!r.ok){const j=await r.json().catch(()=>({}));throw{code:r.status===400||r.status===403?'badkey':'http'+r.status,message:j?.error?.message}}
-    const j=await r.json();const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').replace(/^```(?:json)?|```$/g,'').trim();
-    try{return JSON.parse(txt)}catch{throw{code:'parse'}}
+  for(let i=0;i<models.length;i++){
+    const m=models[i],left=end-Date.now();if(left<1500)break;
+    // el primer modelo deja al menos un tercio del tiempo para los de respaldo
+    const slot=i<models.length-1?Math.max(left*2/3,Math.min(left,8000)):left;
+    for(let tries=0;tries<2;tries++){
+      const gc={responseMimeType:'application/json',temperature:.4};if(!NO_THINK_CFG)gc.thinkingConfig={thinkingLevel:'low'};
+      const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),slot);
+      try{
+        const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,{signal:ac.signal,method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+          body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:gc})}).catch(e=>e?.name==='AbortError'?'timeout':null);
+        if(r==='timeout'){last={code:'timeout'};break}
+        if(!r){last={code:'net'};break}
+        if(r.status===429||r.status===404||r.status>=500){last={code:r.status===429?'rate':'http'+r.status};break}
+        if(!r.ok){const j=await r.json().catch(()=>({})),msg=j?.error?.message||'';
+          if(r.status===400&&!NO_THINK_CFG&&/think/i.test(msg)){NO_THINK_CFG=true;continue}
+          throw{code:r.status===400&&!/api.key|API_KEY/i.test(msg)?'http400':r.status===400||r.status===403?'badkey':'http'+r.status,message:msg}}
+        const j=await r.json().catch(()=>null);if(!j){last={code:'timeout'};break}
+        const txt=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('').replace(/^```(?:json)?|```$/g,'').trim();
+        try{return JSON.parse(txt)}catch{last={code:'parse'};break}
+      }finally{clearTimeout(tm)}
+    }
   }
-  throw last||{code:'net'};
-  }finally{clearTimeout(tm)}
+  throw last||{code:'timeout'};
 }
 function aiErr(e){console.warn(e);const c=e?.code;
   if(c==='nokey'){toast('Falta tu clave de Gemini: ábrela en Ajustes.',3500);openSettings();return}
-  toast(c==='rate'?'Se acabó el cupo gratis de IA por ahora; prueba más tarde.':c==='badkey'?'La clave de Gemini no funciona. Revísala en Ajustes.':c==='net'?'Sin conexión a internet.':c==='timeout'?'La IA se demoró demasiado. Intenta de nuevo.':'La IA no pudo responder. Intenta de nuevo.',3500)}
+  toast(c==='rate'?'Se acabó el cupo gratis de IA por ahora; prueba más tarde.':c==='badkey'?'La clave de Gemini no funciona. Revísala en Ajustes.':c==='net'?'Sin conexión a internet.':c==='timeout'?'La IA se demoró demasiado. Intenta de nuevo; con una foto, mejor una más nítida o pega el texto.':'La IA no pudo responder. Intenta de nuevo.',3500)}
 async function busy(btn,fn){const t=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spin"></span>Pensando…';try{await fn()}catch(e){aiErr(e)}finally{btn.disabled=false;btn.innerHTML=t}}
 const SEC_TXT='Secciones válidas: '+SECS.join(', ')+'.';
 
@@ -571,9 +585,9 @@ $('impr').onclick=()=>{openSheet(`<div class="top"><h2>Importar receta</h2><butt
   <button class="ai" id="ig" style="width:100%;margin-top:14px">Ordenar con IA</button>`);
   $('cl').onclick=closeSheet;
   $('ig').onclick=()=>{const t=$('it').value.trim(),f=$('ip').files[0];if(!t&&!f)return toast('Pega un texto o elige una foto.');
-    busy($('ig'),async()=>{const images=f?[(await shrink(f,1600,.85)).split(',')[1]]:[];
+    busy($('ig'),async()=>{const images=f?[(await shrink(f,1280,.8)).split(',')[1]]:[];
       const r=await ask(`Extrae la receta ${f?'de la imagen adjunta':''}${t?' del texto siguiente':''} y devuélvela en español, con cantidades numéricas (convierte fracciones a decimales) y unidades cortas. Si no dice porciones, estímalas.
-${t?'TEXTO:\n'+t+'\n':''}Formato: ${RECIPE_JSON}`,{images});
+${t?'TEXTO:\n'+t+'\n':''}Formato: ${RECIPE_JSON}`,{images,timeout:90000});
       if(!r?.name)return toast('No encontré una receta ahí.');openEditor(cleanRecipe(r))})}};
 function cleanRecipe(r){return{name:String(r.name||''),desc:String(r.desc||''),servings:Math.max(1,parseInt(r.servings)||4),
   ingredients:(r.ingredients||[]).filter(i=>i&&i.name).map(i=>({name:String(i.name),qty:typeof i.qty==='number'?i.qty:null,unit:String(i.unit||'')})),

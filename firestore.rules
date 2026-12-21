@@ -3,9 +3,23 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Proyecto compartido con los juegos (dungeon-in-one-card).
     // Cada usuario lee y escribe solo lo suyo: su documento users/{uid} (progreso de los juegos)
-    // y todo lo que cuelga de él (compras-lista y compras-recetas de esta app).
+    // y todo lo que cuelga de él (compras-lista, compras-recetas y compras-ajustes de esta app).
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Widget del iPhone: copia de la lista de compras con un código secreto como nombre.
+    // Quien conoce el código puede leerla, marcar ítems (ticks) y pedir cosas nuevas (adds); nadie puede listarlas.
+    // Solo el dueño, con sesión iniciada, escribe el resto.
+    match /compras-widget/{wid} {
+      allow get: if wid.size() >= 20;
+      allow create: if wid.size() >= 20 && request.auth != null
+        && request.resource.data.owner == request.auth.uid;
+      allow update: if (request.auth != null && resource.data.owner == request.auth.uid
+          && request.resource.data.owner == request.auth.uid)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticks', 'adds'])
+          && request.resource.data.get('ticks', {}) is map && request.resource.data.get('ticks', {}).size() <= 60
+          && request.resource.data.get('adds', {}) is map && request.resource.data.get('adds', {}).size() <= 60);
     }
   }
 }

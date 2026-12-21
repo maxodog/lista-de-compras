@@ -216,7 +216,8 @@ async function initFirebase(){
   }catch(e){console.warn(e);store.fbError=true;renderBanner()}
 }
 async function onUser(u){
-  store.unsubs.forEach(f=>f());store.unsubs=[];store.user=u;
+  store.authReady=true;
+  store.unsubs.forEach(f=>f());store.unsubs=[];store.user=u;store.widgetId=null;store.widgetCfg=null;store.widgetFreq={};
   if(!u){store.mode='local';store.emit();return}
   store.mode='cloud';store.denied=false;renderBanner();const{f,db}=store.fb;
   // subir lo que había en el teléfono antes de iniciar sesión
@@ -224,9 +225,63 @@ async function onUser(u){
     try{for(const d of loc){const{id,...data}=d;await f.setDoc(f.doc(db,'users',u.uid,CC[c],id),data)}
       store.local[c]=[];store.saveLocal(c);toast('Lo guardado en este teléfono se subió a tu cuenta')}catch(e){console.warn(e)}}
   const sub=(c,cb)=>store.unsubs.push(f.onSnapshot(f.collection(db,'users',u.uid,CC[c]),s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),e=>{console.warn(e);if(String(e?.code).includes('permission')){store.denied=true;renderBanner()}else toast('No se pudo leer la nube.',4000)}));
-  sub('list',a=>{items=a;renderList();renderBanner()});
+  sub('list',a=>{items=a;renderList();renderBanner();widgetSync()});
   sub('recipes',a=>{recipes=a;renderGrid();renderList()});
+  widgetStart(u);
 }
+
+// ================= widget del iPhone =================
+// El widget no puede iniciar sesión: lee una copia de la lista en compras-widget/{código secreto}
+// con los favoritos (favs), y deja ahí lo que se toca: adds.{id}: nombre (agregar) y ticks.{id}: true/false (marcar).
+// La app, al abrirse con sesión, pasa esos toques a la lista real y los borra de la copia.
+const WID_RE=/^[A-Za-z0-9]{20,40}$/;
+const FAV_BASE=['Leche','Pan','Huevos','Plátanos','Tomates','Paltas','Queso','Café','Papel higiénico'];
+{const m=location.hash.match(/widget=([A-Za-z0-9]+)/);if(m&&WID_RE.test(m[1])){ls.set('lc:widgetNew',m[1]);history.replaceState(null,'',location.pathname+location.search)}}
+async function widgetStart(u){
+  const{f,db}=store.fb,cfg=f.doc(db,'users',u.uid,'compras-ajustes','widget');store.widgetCfg=cfg;
+  const neu=ls.get('lc:widgetNew','');
+  if(neu){try{await f.setDoc(cfg,{id:neu},{merge:true});ls.del('lc:widgetNew');toast('Widget conectado con tu lista',3500)}catch(e){console.warn(e)}}
+  store.unsubs.push(f.onSnapshot(cfg,s=>{const d=s.data()||{};store.widgetFreq=d.freq||{};
+    if(!WID_RE.test(d.id||'')){widgetSync();return}
+    if(d.id!==store.widgetId){store.widgetId=d.id;store.widgetSent='';
+      store.unsubs.push(f.onSnapshot(f.doc(db,'compras-widget',d.id),x=>widgetTaps(x.data()),e=>console.warn(e)))}
+    widgetSync()},e=>console.warn(e)));
+}
+async function widgetTaps(d){
+  const adds=d?.adds||{},ticks=d?.ticks||{},ka=Object.keys(adds),kt=Object.keys(ticks);
+  if(!(ka.length||kt.length)||!store.widgetId||store.widgetBusy)return;store.widgetBusy=true;
+  const{f,db}=store.fb,patch={};
+  try{
+    for(const id of ka){const name=String(adds[id]||'').trim().slice(0,80);
+      if(name&&!items.some(i=>i.id===id)&&!items.some(i=>!i.done&&norm(i.name)===norm(name)))
+        try{await store.set('list',id,{name,qty:null,unit:'',section:'',done:false,recipes:[],created:Date.now()});widgetCount([name])}catch(e){console.warn(e)}
+      patch['adds.'+id]=f.deleteField()}
+    for(const id of kt){if(items.some(i=>i.id===id))try{await store.update('list',id,{done:!!ticks[id]})}catch(e){console.warn(e)}patch['ticks.'+id]=f.deleteField()}
+    await f.updateDoc(f.doc(db,'compras-widget',store.widgetId),patch);
+    if(ka.length)toast(ka.length>1?`${ka.length} cosas agregadas desde el widget`:'Agregado desde el widget');
+  }catch(e){console.warn(e)}finally{store.widgetBusy=false}
+}
+// Cuenta cuántas veces se agrega cada cosa, para elegir los favoritos del widget.
+function widgetCount(names){if(store.mode!=='cloud'||!store.widgetCfg)return;const{f}=store.fb,up={};
+  for(const n of names){const k=norm(n).replace(/[^a-z0-9ñ ]/g,'').trim().replace(/\s+/g,'_').slice(0,40);if(k)up['freq.'+k]={name:String(n).slice(0,40),n:(store.widgetFreq?.[k]?.n||0)+1}}
+  if(Object.keys(up).length)f.updateDoc(store.widgetCfg,up).catch(()=>f.setDoc(store.widgetCfg,{freq:{}},{merge:true}).then(()=>f.updateDoc(store.widgetCfg,up)).catch(e=>console.warn(e)))}
+function widgetFavs(){
+  const seen=new Set(),out=[];const add=n=>{const k=norm(n);if(!k||seen.has(k)||out.length>=9)return;seen.add(k);out.push(n)};
+  Object.values(store.widgetFreq||{}).filter(x=>x?.name).sort((a,b)=>b.n-a.n).forEach(x=>add(x.name));FAV_BASE.forEach(add);return out}
+function widgetSync(){clearTimeout(widgetSync.h);widgetSync.h=setTimeout(async()=>{
+  if(store.mode!=='cloud'||!store.widgetId||!store.user)return;const{f,db}=store.fb;
+  const list=[...items].sort((a,b)=>(a.done-b.done)||(a.created||0)-(b.created||0)).slice(0,40)
+    .map(i=>({id:i.id,name:String(i.name||''),qty:qtxt(i.qty,i.unit)||'',section:i.section||'',done:!!i.done}));
+  const favs=widgetFavs(),s=JSON.stringify([list,favs]);if(s===store.widgetSent)return;
+  try{await f.setDoc(f.doc(db,'compras-widget',store.widgetId),{owner:store.user.uid,updated:Date.now(),items:list,favs},{merge:true});store.widgetSent=s}
+  catch(e){console.warn(e);if(String(e?.code).includes('permission'))toast('El widget necesita las reglas nuevas de Firestore.',4000)}},800)}
+// Enlace directo para agregar (widget o Atajo de Siri): #agregar abre la caja; #agregar=texto lo agrega.
+async function hashAdd(){const m=location.hash.match(/^#agregar(?:=(.*))?$/);if(!m)return;history.replaceState(null,'',location.pathname+location.search);
+  show('lista');let v='';try{v=decodeURIComponent((m[1]||'').replace(/\+/g,' ')).trim()}catch{v=(m[1]||'').trim()}
+  if(!v){$('addi').focus();return}
+  for(let i=0;i<40&&CFG&&!store.authReady;i++)await new Promise(r=>setTimeout(r,100));
+  $('addi').value=v.slice(0,300);$('addf').requestSubmit()}
+addEventListener('hashchange',hashAdd);
 // Mismo esquema que los juegos: el nombre de usuario se convierte en un correo interno.
 const ukey=n=>String(n||'').trim().toLowerCase().replace(/\s+/g,' ');
 function emailOf(name){const b=new TextEncoder().encode(ukey(name));let s='';
@@ -318,7 +373,7 @@ async function addItems(arr,recipeName){
       if(ex){const up={};if(ex.qty!=null&&a.qty!=null)up.qty=ex.qty+a.qty;else if(a.qty!=null&&ex.qty==null)up.qty=a.qty;
         if(recipeName)up.recipes=[...new Set([...(ex.recipes||[]),recipeName])];if(a.section&&!ex.section)up.section=a.section;
         if(Object.keys(up).length)await store.update('list',ex.id,up)}
-      else await store.add('list',{name:a.name,qty:a.qty??null,unit:a.unit||'',section:a.section||'',done:false,recipes:recipeName?[recipeName]:[],created:Date.now()});
+      else{await store.add('list',{name:a.name,qty:a.qty??null,unit:a.unit||'',section:a.section||'',done:false,recipes:recipeName?[recipeName]:[],created:Date.now()});widgetCount([a.name])}
       n++}catch(e){fail(e);break}}
   return n}
 // Agregar: lo simple se agrega al tiro; si hay clave de Gemini, la IA interpreta frases dictadas,
@@ -578,7 +633,7 @@ function openSettings(){
 $('gear').onclick=openSettings;$('who').onclick=openSettings;
 
 // ================= arranque =================
-show(ls.get('lc:tab','lista'));renderIdeas();store.emit();initFirebase();
+show(ls.get('lc:tab','lista'));renderIdeas();store.emit();initFirebase();hashAdd();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
